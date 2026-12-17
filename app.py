@@ -72,9 +72,8 @@ def dm_test(e1, e2):
     return s, 2 * stats.t.sf(abs(s), n - 1)
 
 
-st.title("📈 Dashboard Analisis Saham ASII")
-up = st.sidebar.file_uploader("Ganti data (.xlsx)", type="xlsx")
-df = load(up or DATA)
+st.title("Dashboard Analisis Saham ASII")
+df = load(DATA)
 ratio = st.sidebar.slider("Porsi data training", 0.6, 0.9, 0.8, 0.05)
 h = st.sidebar.slider("Horizon forecast (hari bursa)", 1, 30, 7)
 
