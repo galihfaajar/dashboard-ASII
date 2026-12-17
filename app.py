@@ -189,7 +189,8 @@ with tab1:
                                    low=df.Terendah, close=price, name="ASII"))
     for w in (20, 50, 200):
         fig.add_scatter(x=date, y=df.Terakhir.rolling(w).mean(), name=f"MA{w}")
-    fig.update_layout(title="Candlestick dan Moving Average", height=600)
+    fig.update_layout(title="Candlestick dan Moving Average", height=600,
+                      xaxis_rangeslider_visible=False)
     st.plotly_chart(fig)
     lines(rdate, {"Log return": r}, "Log Return Harian", "%")
     a, b = st.columns(2)
@@ -218,7 +219,7 @@ with tab2:
     st.subheader("Kandidat ARMA(0,5)-GARCH")
     ic, params = candidates(train)
     st.dataframe(ic.round(4))
-    name = st.selectbox("Diagnostik model", list(ic.index))
+    name = st.selectbox("Diagnostik model", list(ic.index), index=list(ic.index).index("GARCH(1,1)"))
     e, h = filt(params[name], train, *CANDIDATES[name])
     z = e / np.sqrt(h)
     st.dataframe(pd.DataFrame({
@@ -235,6 +236,15 @@ with tab3:
     n_train = int(len(price) * ratio_slider("ratio_eval"))
     actual, prev, dt = price[n_train:], price[n_train - 1:-1], date[n_train:]
     mu, sig, arima = rolling(price, n_train)
+    # Pakai prediksi ARIMA hasil R bila tersedia dan tanggalnya cocok
+    try:
+        ref = pd.read_csv("data/prediksi_arima_R.csv", parse_dates=["Tanggal"])
+    except FileNotFoundError:
+        ref = None
+    if ref is not None and ref["Tanggal"].tolist() == dt.tolist():
+        arima = ref["ARIMA"].to_numpy(float)
+    else:
+        st.caption("ARIMA baseline dihitung di Python, sehingga angkanya berbeda dari laporan R.")
     preds = {**{f"ARMA-{k}": prev * np.exp(v / 100) for k, v in mu.items()},
              "ARIMA(2,1,2) baseline": arima, "Naive baseline": prev}
     st.info("Semua model dievaluasi secara one-step-ahead: prediksi = harga kemarin × exp(return prediksi / 100).")
@@ -265,7 +275,8 @@ with tab4:
     mean, sd, nu = future(r, n)
     center = np.cumsum(mean)
     total = np.sqrt(np.cumsum(sd**2))
-    fd = pd.bdate_range(date.iloc[-1], periods=n + 1)[1:]
+    libur = ["2025-12-31", "2026-01-01", "2026-01-16", "2026-02-16", "2026-02-17"]
+    fd = pd.bdate_range(date.iloc[-1] + pd.Timedelta(days=1), periods=n, freq="C", holidays=libur)
     out = pd.DataFrame({"Tanggal": fd.date, "Return (%)": mean, "SD (%)": sd,
                         "Harga": price[-1] * np.exp(center / 100)})
     fig = go.Figure()
@@ -282,4 +293,4 @@ with tab4:
     st.plotly_chart(fig)
     st.dataframe(out.round(3), hide_index=True)
     st.download_button("Unduh forecast (CSV)", out.to_csv(index=False), "forecast_ASII.csv")
-    st.caption("Tanggal hanya melewati akhir pekan, belum memperhitungkan libur bursa. Bukan rekomendasi investasi.")
+    st.caption("Tanggal melewati akhir pekan dan libur BEI sampai Februari 2026. Bukan rekomendasi investasi.")
