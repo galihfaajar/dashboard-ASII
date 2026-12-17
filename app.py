@@ -188,7 +188,8 @@ with tab1:
     fig = go.Figure(go.Candlestick(x=date, open=df.Pembukaan, high=df.Tertinggi,
                                    low=df.Terendah, close=price, name="ASII"))
     for w in (20, 50, 200):
-        fig.add_scatter(x=date, y=df.Terakhir.rolling(w).mean(), name=f"MA{w}")
+        fig.add_scatter(x=date, y=df.Terakhir.rolling(w).mean(), name=f"MA{w}",
+                        line_color={20: "#3b82f6", 50: "#f59e0b", 200: "#a855f7"}[w])
     fig.update_layout(title="Candlestick dan Moving Average", height=600,
                       xaxis_rangeslider_visible=False)
     st.plotly_chart(fig)
@@ -208,11 +209,13 @@ with tab2:
     n_train = int(len(price) * ratio_slider("ratio_return"))
     train = r[:n_train - 1]
     st.subheader("Uji pada return training")
-    st.dataframe(pd.DataFrame({
+    uji = pd.DataFrame({
         "Uji": ["ADF", "KPSS", "ARCH-LM residual MA(5)"],
         "p-value": [adfuller(train)[1], kpss(train, nlags="auto")[1],
                     het_arch(ARIMA(train, order=(0, 0, 5), trend="n").fit().resid, nlags=12)[1]],
-    }), hide_index=True)
+    })
+    uji["p-value"] = uji["p-value"].map(lambda p: "< 0.001" if p < 0.001 else f"{p:.4f}")
+    st.dataframe(uji, hide_index=True)
     a, b = st.columns(2)
     corr_plot(a, train, acf, "ACF Return Training")
     corr_plot(b, train, pacf, "PACF Return Training")
@@ -284,8 +287,8 @@ with tab4:
         k = stats.t.ppf(0.5 + level / 200, nu) * np.sqrt((nu - 2) / nu)
         lo, hi = (price[-1] * np.exp((center + s * k * total) / 100) for s in (-1, 1))
         out[f"Bawah {level}"], out[f"Atas {level}"] = lo, hi
-        fig.add_scatter(x=fd, y=hi, line_width=0, showlegend=False)
-        fig.add_scatter(x=fd, y=lo, line_width=0, fill="tonexty", fillcolor=color, name=f"Interval {level}%")
+        fig.add_scatter(x=fd, y=hi, mode="lines", line_width=0, showlegend=False)
+        fig.add_scatter(x=fd, y=lo, mode="lines", line_width=0, fill="tonexty", fillcolor=color, name=f"Interval {level}%")
     fig.add_scatter(x=date.tail(23), y=price[-23:], name="Aktual")
     fig.add_scatter(x=[date.iloc[-1], *fd], y=[price[-1], *out["Harga"]], name="Forecast",
                     line_dash="dash")
