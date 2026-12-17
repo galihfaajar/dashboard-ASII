@@ -9,7 +9,7 @@ from statsmodels.tsa.arima.model import ARIMA
 from statsmodels.tsa.stattools import acf, pacf
 
 warnings.filterwarnings("ignore")
-st.set_page_config(page_title="Dashboard Saham ASII", page_icon="📈", layout="wide")
+st.set_page_config(page_title="Dashboard Saham ASII", layout="wide")
 DATA = "data/Data_Historis_ASII_Harian.xlsx"
 REFIT = 20
 VOL = {"GARCH(1,1)": dict(vol="GARCH", p=1, o=0, q=1),
@@ -65,6 +65,14 @@ def lines(x, series, title, ytitle=""):
     st.plotly_chart(fig)
 
 
+def ratio_slider(key):
+    # Nilai disamakan antara tab Return dan Evaluasi
+    st.session_state.setdefault("ratio", 0.8)
+    st.session_state[key] = st.session_state["ratio"]
+    return st.slider("Porsi data training", 0.6, 0.9, step=0.05, key=key,
+                     on_change=lambda: st.session_state.update(ratio=st.session_state[key]))
+
+
 def dm_test(e1, e2):
     d = e1**2 - e2**2
     n = len(d)
@@ -74,8 +82,6 @@ def dm_test(e1, e2):
 
 st.title("Dashboard Analisis Saham ASII")
 df = load(DATA)
-ratio = st.sidebar.slider("Porsi data training", 0.6, 0.9, 0.8, 0.05)
-h = st.sidebar.slider("Horizon forecast (hari bursa)", 1, 30, 7)
 
 date, price = df["Tanggal"], df["Terakhir"].to_numpy(float)
 ret = pd.Series(100 * np.diff(np.log(price)), index=date[1:])
@@ -86,10 +92,15 @@ c[1].metric("Tertinggi (penutupan)", f"{price.max():,.0f}")
 c[2].metric("Terendah (penutupan)", f"{price.min():,.0f}")
 c[3].metric("Jumlah observasi", f"{len(df):,}")
 
-page = st.sidebar.radio("Halaman", ["Eksplorasi", "Return & Diagnostik",
-                                    "Evaluasi Model", "Forecast"])
+st.markdown("""<style>
+[role="tab"] {padding-left: 12px; padding-right: 12px;}
+[role="tab"][aria-selected="true"] {background: #e2621b; color: white;}
+[role="tab"][aria-selected="true"] p {color: white;}
+</style>""", unsafe_allow_html=True)
+tab1, tab2, tab3, tab4 = st.tabs(["Eksplorasi", "Return & Diagnostik",
+                                  "Evaluasi Model", "Forecast"])
 
-if page == "Eksplorasi":
+with tab1:
     if {"Pembukaan", "Tertinggi", "Terendah"} <= set(df.columns):
         fig = go.Figure(go.Candlestick(x=date, open=df.Pembukaan, high=df.Tertinggi,
                                        low=df.Terendah, close=price, name="ASII"))
@@ -107,7 +118,8 @@ if page == "Eksplorasi":
         fig.update_layout(title="Volume Perdagangan")
         st.plotly_chart(fig)
 
-elif page == "Return & Diagnostik":
+with tab2:
+    ratio = ratio_slider("ratio_return")
     lines(ret.index, {"Log return": ret}, "Log Return Harian", "%")
     lines(ret.index, {f"{w} hari": ret.rolling(w).std() for w in (20, 60)},
           "Volatilitas Historis Bergulir", "%")
@@ -134,7 +146,8 @@ elif page == "Return & Diagnostik":
     st.write(f"Skewness: {stats.skew(ret):.4f} | Kurtosis: {stats.kurtosis(ret, fisher=False):.4f} "
              f"| Jarque-Bera p-value: {stats.jarque_bera(ret).pvalue:.3g}")
 
-elif page == "Evaluasi Model":
+with tab3:
+    ratio = ratio_slider("ratio_eval")
     n_train = int(len(price) * ratio)
     actual, prev, dt = price[n_train:], price[n_train - 1:-1], date[n_train:]
     arima, mu, sig = rolling(price, ratio)
@@ -165,7 +178,8 @@ elif page == "Evaluasi Model":
     out = pd.DataFrame({"Tanggal": dt, "Aktual": actual, **preds})
     st.download_button("Unduh prediksi (CSV)", out.to_csv(index=False), "prediksi_testing.csv")
 
-else:
+with tab4:
+    h = st.slider("Horizon forecast (hari bursa)", 1, 30, 7)
     mean, i80, i95 = future(price, h)
     fd = pd.bdate_range(date.iloc[-1], periods=h + 1)[1:]
     fig = go.Figure()
