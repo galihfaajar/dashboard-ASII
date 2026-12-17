@@ -1,4 +1,6 @@
 import warnings
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
@@ -9,11 +11,16 @@ from scipy.signal import lfilter, lfiltic
 from scipy.special import gammaln
 from statsmodels.stats.diagnostic import acorr_ljungbox, het_arch
 from statsmodels.tsa.arima.model import ARIMA
+from statsmodels.tsa.statespace.sarimax import SARIMAX
 from statsmodels.tsa.stattools import acf, adfuller, kpss, pacf
 
 warnings.filterwarnings("ignore")
 st.set_page_config(page_title="Dashboard Saham ASII", layout="wide")
-DATA = "data/Data_Historis_ASII_Harian.xlsx"
+# Folder data di komputer. Jika tidak ada (misalnya di Streamlit Cloud), pakai folder data/ di repo
+FOLDER = Path(r"D:\CAMPUS\SEMESTER 5\Analisis Deret Waktu\UAS\asii-dashboard\data")
+if not FOLDER.exists():
+    FOLDER = Path(__file__).parent / "data"
+DATA = FOLDER / "Data_Historis_ASII_Harian.xlsx"
 MODELS = {"GARCH(1,1)": ("s", 1, 1), "EGARCH(1,1)": ("e", 1, 1),
           "GJR-GARCH(1,1)": ("gjr", 1, 1)}
 CANDIDATES = {**MODELS, "GARCH(1,2)": ("s", 1, 2), "GARCH(2,1)": ("s", 2, 1)}
@@ -96,21 +103,23 @@ def candidates(r):
     return pd.DataFrame(rows).T.sort_values("AIC"), params
 
 
-@st.cache_data(show_spinner="Menghitung rolling forecast (bisa beberapa menit)...")
+@st.cache_data(persist="disk", show_spinner="Menghitung rolling forecast harian (lama saat pertama kali)...")
 def rolling(price, n_train):
     r = 100 * np.diff(np.log(price))
     mu, sig = ({k: [] for k in MODELS} for _ in range(2))
     last, arima = {}, []
-    for start in range(n_train, len(price), 20):
-        end = min(start + 20, len(price))
-        a = ARIMA(price[:start], order=(2, 1, 2)).fit()
-        arima += list(a.apply(price[:end]).predict(start=start, end=end - 1))
-        r0, r1 = start - 1, end - 1
+    # Sama seperti R: model diestimasi ulang setiap hari (refit.every = 1, window recursive)
+    for t in range(n_train, len(price)):
+        # ARIMA(2,1,2) meniru forecast::Arima di R: ARMA(2,2) pada selisih harga, nilai awal nol
+        a = SARIMAX(np.diff(price[:t]), order=(2, 0, 2), concentrate_scale=True,
+                    enforce_invertibility=False).fit(start_params=np.zeros(4), method="lbfgs",
+                                                     maxiter=100, disp=False)
+        arima.append(price[t - 1] + a.forecast(1)[0])
         for k, m in MODELS.items():
-            last[k] = fit(r[:r0], *m, start=last.get(k))
-            e, h = filt(last[k], r[:r1], *m)
-            mu[k] += list((r[:r1] - e)[r0:])
-            sig[k] += list(np.sqrt(h[r0:]))
+            last[k] = fit(r[:t - 1], *m, start=last.get(k))
+            e, h = filt(last[k], r[:t], *m)
+            mu[k].append(r[t - 1] - e[-1])
+            sig[k].append(np.sqrt(h[-1]))
     return ({k: np.array(v) for k, v in mu.items()},
             {k: np.array(v) for k, v in sig.items()}, np.array(arima))
 
@@ -211,7 +220,9 @@ with tab2:
     st.subheader("Uji pada return training")
     uji = pd.DataFrame({
         "Uji": ["ADF", "KPSS", "ARCH-LM residual MA(5)"],
-        "p-value": [adfuller(train)[1], kpss(train, nlags="auto")[1],
+        # Lag dan komponen tren disamakan dengan tseries::adf.test dan kpss.test di R
+        "p-value": [adfuller(train, maxlag=int((len(train) - 1) ** (1 / 3)), regression="ct", autolag=None)[1],
+                    kpss(train, nlags=int(4 * (len(train) / 100) ** 0.25))[1],
                     het_arch(ARIMA(train, order=(0, 0, 5), trend="n").fit().resid, nlags=12)[1]],
     })
     uji["p-value"] = uji["p-value"].map(lambda p: "< 0.001" if p < 0.001 else f"{p:.4f}")
@@ -239,15 +250,6 @@ with tab3:
     n_train = int(len(price) * ratio_slider("ratio_eval"))
     actual, prev, dt = price[n_train:], price[n_train - 1:-1], date[n_train:]
     mu, sig, arima = rolling(price, n_train)
-    # Pakai prediksi ARIMA hasil R bila tersedia dan tanggalnya cocok
-    try:
-        ref = pd.read_csv("data/prediksi_arima_R.csv", parse_dates=["Tanggal"])
-    except FileNotFoundError:
-        ref = None
-    if ref is not None and ref["Tanggal"].tolist() == dt.tolist():
-        arima = ref["ARIMA"].to_numpy(float)
-    else:
-        st.caption("ARIMA baseline dihitung di Python, sehingga angkanya berbeda dari laporan R.")
     preds = {**{f"ARMA-{k}": prev * np.exp(v / 100) for k, v in mu.items()},
              "ARIMA(2,1,2) baseline": arima, "Naive baseline": prev}
     st.info("Semua model dievaluasi secara one-step-ahead: prediksi = harga kemarin × exp(return prediksi / 100).")
