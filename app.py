@@ -298,4 +298,4 @@ with tab4:
     st.plotly_chart(fig)
     st.dataframe(out.round(3), hide_index=True)
     st.download_button("Unduh forecast (CSV)", out.to_csv(index=False), "forecast_ASII.csv")
-    st.caption("Tanggal melewati akhir pekan dan libur BEI sampai Februari 2026. Bukan rekomendasi investasi.")
+    
